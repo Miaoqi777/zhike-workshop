@@ -1,0 +1,121 @@
+version: "3.9"
+
+services:
+  # ===== Nginx 反向代理 =====
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: zhike-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - backend
+      - frontend
+    restart: unless-stopped
+    networks:
+      - zhike-network
+
+  # ===== 前端开发服务器 =====
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    container_name: zhike-frontend
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    environment:
+      - VITE_API_BASE_URL=http://localhost:8000/api/v1
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - zhike-network
+
+  # ===== FastAPI 后端 =====
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: zhike-backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+      - uploads:/app/uploads
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      minio:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - zhike-network
+
+  # ===== PostgreSQL + pgvector =====
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: zhike-db
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-zhike}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zhike123}
+      POSTGRES_DB: ${POSTGRES_DB:-zhike_workshop}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zhike} -d ${POSTGRES_DB:-zhike_workshop}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - zhike-network
+
+  # ===== Redis =====
+  redis:
+    image: redis:7-alpine
+    container_name: zhike-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    networks:
+      - zhike-network
+
+  # ===== MinIO 对象存储 =====
+  minio:
+    image: minio/minio:latest
+    container_name: zhike-minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    restart: unless-stopped
+    networks:
+      - zhike-network
+
+volumes:
+  pgdata:
+  redis_data:
+  minio_data:
+  uploads:
+
+networks:
+  zhike-network:
+    driver: bridge
